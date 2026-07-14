@@ -1,6 +1,6 @@
 import {
   adapty,
-  AdaptyPaywall,
+  AdaptyFlow,
   AdaptyPaywallProduct,
   AdaptyProfile,
 } from 'react-native-adapty';
@@ -16,7 +16,7 @@ import { ACCESS_LEVELS } from './types';
  * Equivalent to PremiumManager in the iOS SDK.
  */
 class GMPremiumService {
-  private paywalls = new Map<string, PremiumManagerModel>();
+  private flows = new Map<string, PremiumManagerModel>();
   private profile: AdaptyProfile | null = null;
   private config: GMPremiumConfig | null = null;
   private isActivated = false;
@@ -43,49 +43,52 @@ class GMPremiumService {
   }
 
   /**
-   * Fetch all paywalls for the given placements.
+   * Fetch all flows for the given placements.
    */
   async fetchAllPaywalls(placements: string[]): Promise<void> {
     const results = await Promise.allSettled(
-      placements.map((id) => this.fetchPaywall(id)),
+      placements.map((id) => this.fetchFlow(id)),
     );
 
     let successCount = 0;
     results.forEach((result, index) => {
       if (result.status === 'fulfilled') {
-        this.paywalls.set(placements[index], result.value);
+        this.flows.set(placements[index], result.value);
         successCount++;
       } else {
         console.error(
-          `[GMPremium] Failed to fetch paywall ${placements[index]}:`,
+          `[GMPremium] Failed to fetch flow ${placements[index]}:`,
           result.reason,
         );
       }
     });
 
-    this.emit({ type: 'paywalls_fetched', count: successCount });
+    this.emit({ type: 'flows_fetched', count: successCount });
   }
 
   /**
-   * Fetch a single paywall by placement ID.
+   * Fetch a single flow by placement ID.
    */
-  private async fetchPaywall(placementId: string): Promise<PremiumManagerModel> {
-    const paywall = await adapty.getPaywall(placementId);
-    const products = await adapty.getPaywallProducts(paywall);
+  private async fetchFlow(placementId: string): Promise<PremiumManagerModel> {
+    const flow = await adapty.getFlow(placementId);
+    const products = await adapty.getPaywallProducts(flow);
+
+    // Get remote config from the flow's paywall if available
+    const remoteConfig = flow.paywall?.remoteConfig?.data as Record<string, unknown> | undefined;
 
     return {
-      paywall,
+      flow,
       products,
-      remoteConfig: paywall.remoteConfig?.data as Record<string, unknown> | undefined,
-      hasViewConfiguration: paywall.hasViewConfiguration,
+      remoteConfig,
+      hasViewConfiguration: flow.paywall?.hasViewConfiguration ?? false,
     };
   }
 
   /**
-   * Get a cached paywall by placement ID.
+   * Get a cached flow by placement ID.
    */
   getPaywall(placement: string): PremiumManagerModel | undefined {
-    return this.paywalls.get(placement);
+    return this.flows.get(placement);
   }
 
   /**
@@ -184,10 +187,10 @@ class GMPremiumService {
   }
 
   /**
-   * Log paywall appearance for analytics.
+   * Log flow appearance for analytics.
    */
-  async logPaywallShown(paywall: AdaptyPaywall): Promise<void> {
-    await adapty.logShowPaywall(paywall);
+  async logFlowShown(flow: AdaptyFlow): Promise<void> {
+    await adapty.logShowFlow(flow);
   }
 
   /**

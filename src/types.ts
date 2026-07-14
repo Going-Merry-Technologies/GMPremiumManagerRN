@@ -1,5 +1,5 @@
 import type {
-  AdaptyPaywall,
+  AdaptyFlow,
   AdaptyPaywallProduct,
   AdaptyProfile,
 } from 'react-native-adapty';
@@ -13,10 +13,10 @@ export interface GMPremiumConfig {
 }
 
 /**
- * Cached paywall model with products and remote config
+ * Cached flow model with products and remote config
  */
 export interface PremiumManagerModel {
-  paywall: AdaptyPaywall;
+  flow: AdaptyFlow;
   products: AdaptyPaywallProduct[];
   remoteConfig?: Record<string, unknown>;
   hasViewConfiguration: boolean;
@@ -27,7 +27,7 @@ export interface PremiumManagerModel {
  */
 export type PremiumEvent =
   | { type: 'activated' }
-  | { type: 'paywalls_fetched'; count: number }
+  | { type: 'flows_fetched'; count: number }
   | { type: 'purchase_started'; product: AdaptyPaywallProduct }
   | { type: 'purchase_completed'; product: AdaptyPaywallProduct }
   | { type: 'purchase_failed'; error: Error }
