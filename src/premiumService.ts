@@ -73,14 +73,17 @@ class GMPremiumService {
     const flow = await adapty.getFlow(placementId);
     const products = await adapty.getPaywallProducts(flow);
 
-    // Get remote config from the flow's paywall if available
-    const remoteConfig = flow.paywall?.remoteConfig?.data as Record<string, unknown> | undefined;
+    // Get remote config from the flow if available
+    const remoteConfig = flow.remoteConfigs?.[0]?.data as Record<string, unknown> | undefined;
+
+    // Check if any paywall has view configuration
+    const hasViewConfiguration = flow.paywalls?.some(p => p.hasViewConfiguration) ?? false;
 
     return {
       flow,
       products,
       remoteConfig,
-      hasViewConfiguration: flow.paywall?.hasViewConfiguration ?? false,
+      hasViewConfiguration,
     };
   }
 
