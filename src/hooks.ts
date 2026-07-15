@@ -1,15 +1,23 @@
 import { useEffect, useRef, useCallback } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import type { AdaptyPaywallProduct } from 'react-native-adapty';
+import type { AdaptyPaywallProduct, AdaptyProfile } from 'react-native-adapty';
 import { premiumService } from './premiumService';
-import type { GMPremiumConfig, PremiumManagerModel } from './types';
+import type {
+  GMPremiumConfig,
+  PremiumManagerModel,
+  PremiumEvent,
+  AccessLevelsDict,
+} from './types';
 import { ALL_PLACEMENTS, Placements } from './placements';
 
 /**
  * Engine hook - Initializes Adapty SDK on app boot.
- * Should be called once in the root layout, after Singular is initialized.
+ * Should be called once in the root layout.
  */
-export function usePremiumEngine(config: GMPremiumConfig | null): void {
+export function usePremiumEngine(
+  config: GMPremiumConfig | null,
+  locale?: string | null,
+): void {
   const booted = useRef(false);
   const queryClient = useQueryClient();
 
@@ -19,20 +27,14 @@ export function usePremiumEngine(config: GMPremiumConfig | null): void {
 
     (async () => {
       try {
-        // Activate Adapty
         await premiumService.activate(config);
-
-        // Fetch all paywalls
-        await premiumService.fetchAllPaywalls(ALL_PLACEMENTS);
-
-        // Invalidate premium queries
+        await premiumService.fetchAllPaywalls(ALL_PLACEMENTS, locale);
         queryClient.invalidateQueries({ queryKey: ['gm', 'premium'] });
       } catch (error) {
         console.error('[GMPremium] Initialization failed:', error);
       }
     })();
 
-    // Subscribe to events for cache invalidation
     const unsubscribe = premiumService.subscribe((event) => {
       if (
         event.type === 'purchase_completed' ||
@@ -44,7 +46,7 @@ export function usePremiumEngine(config: GMPremiumConfig | null): void {
     });
 
     return unsubscribe;
-  }, [config, queryClient]);
+  }, [config, locale, queryClient]);
 }
 
 /**
@@ -74,6 +76,24 @@ export function useIsPremium(): boolean {
 }
 
 /**
+ * Hook to check if user has a specific access level.
+ * Matches hasAccessLevel(_:) from native SDK.
+ */
+export function useHasAccessLevel(level: string): boolean {
+  const { data } = usePremiumStatus();
+  return data?.profile?.accessLevels?.[level]?.isActive ?? false;
+}
+
+/**
+ * Hook to get all access levels.
+ * Matches checkSubscriptionStatus(profile:) from native SDK.
+ */
+export function useAccessLevels(): AccessLevelsDict {
+  const { data } = usePremiumStatus();
+  return data?.profile?.accessLevels ?? {};
+}
+
+/**
  * Query hook - Get a specific paywall.
  */
 export function usePaywall(placement: Placements) {
@@ -85,13 +105,21 @@ export function usePaywall(placement: Placements) {
 }
 
 /**
+ * Hook to get all cached paywalls.
+ */
+export function usePaywalls(): Map<string, PremiumManagerModel> {
+  return premiumService.paywalls;
+}
+
+/**
  * Mutation hook - Make a purchase.
  */
 export function usePurchase() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (product: AdaptyPaywallProduct) => premiumService.purchase(product),
+    mutationFn: (product: AdaptyPaywallProduct) =>
+      premiumService.purchase(product),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['gm', 'premium'] });
     },
@@ -134,13 +162,50 @@ export function useSubscriptionGate(onShowPaywall: () => void) {
 }
 
 /**
+ * Hook to check access level for gating.
+ * Matches hasAccessLevel(_:) from native SDK.
+ */
+export function useAccessLevelGate(
+  level: string,
+  onShowPaywall: () => void,
+) {
+  const hasAccess = useHasAccessLevel(level);
+
+  const requireAccess = useCallback(
+    (onAllowed: () => void) => {
+      if (hasAccess) {
+        onAllowed();
+      } else {
+        onShowPaywall();
+      }
+    },
+    [hasAccess, onShowPaywall],
+  );
+
+  return { hasAccess, requireAccess };
+}
+
+/**
  * Hook to subscribe to premium events.
  */
-export function usePremiumEvents(
-  onEvent: (event: import('./types').PremiumEvent) => void,
-) {
+export function usePremiumEvents(onEvent: (event: PremiumEvent) => void) {
   useEffect(() => {
     const unsubscribe = premiumService.subscribe(onEvent);
     return unsubscribe;
   }, [onEvent]);
+}
+
+/**
+ * Hook to get the current profile.
+ */
+export function useProfile(): AdaptyProfile | null {
+  const { data } = usePremiumStatus();
+  return data?.profile ?? null;
+}
+
+/**
+ * Hook to check if Adapty is activated.
+ */
+export function useIsActivated(): boolean {
+  return premiumService.isActivated;
 }

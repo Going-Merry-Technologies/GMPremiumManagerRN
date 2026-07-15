@@ -3,13 +3,31 @@ import {
   AdaptyFlow,
   AdaptyPaywallProduct,
   AdaptyProfile,
+  AdaptyProfileAccessLevel,
+  AdaptyRemoteConfig,
 } from 'react-native-adapty';
 import type {
+  AccessLevelsDict,
   GMPremiumConfig,
   PremiumEvent,
   PremiumManagerModel,
 } from './types';
-import { ACCESS_LEVELS } from './types';
+import { ACCESS_LEVELS, PremiumManagerError } from './types';
+
+/**
+ * Helper to get remote config matching locale.
+ * Matches PremiumManagerModel.remoteConfig(in:matching:) from native SDK.
+ */
+function getRemoteConfig(
+  remoteConfigs: AdaptyRemoteConfig[],
+  locale: string | null,
+): AdaptyRemoteConfig | null {
+  if (!remoteConfigs.length) return null;
+  if (!locale) return remoteConfigs[0] ?? null;
+  return (
+    remoteConfigs.find((rc) => rc.locale === locale) ?? remoteConfigs[0] ?? null
+  );
+}
 
 /**
  * GMPremiumService - Wrapper around Adapty SDK for React Native.
@@ -19,83 +37,135 @@ class GMPremiumService {
   private flows = new Map<string, PremiumManagerModel>();
   private profile: AdaptyProfile | null = null;
   private config: GMPremiumConfig | null = null;
-  private isActivated = false;
+  private _isActivated = false;
   private eventListeners: ((event: PremiumEvent) => void)[] = [];
 
   /**
+   * Check if Adapty is activated.
+   * Matches isActivated() from native SDK.
+   */
+  get isActivated(): boolean {
+    return this._isActivated;
+  }
+
+  /**
    * Activate Adapty SDK with the given configuration.
+   * Matches activate(appInstanceId:) from native SDK.
    */
   async activate(config: GMPremiumConfig): Promise<void> {
-    if (this.isActivated) {
-      console.warn('[GMPremium] Already activated');
-      return;
+    if (this._isActivated) {
+      throw new Error(PremiumManagerError.AlreadyActivated);
     }
 
     this.config = config;
 
-    await adapty.activate(config.apiKey, {
-      customerUserId: config.customerUserId,
-    });
+    try {
+      await adapty.activate(config.apiKey, {
+        customerUserId: config.customerUserId,
+        observerMode: config.observerMode,
+        idfaCollectionDisabled: config.idfaCollectionDisabled,
+        ipAddressCollectionDisabled: config.ipAddressCollectionDisabled,
+      });
 
-    this.isActivated = true;
-    await this.refreshProfile();
-    this.emit({ type: 'activated' });
+      if (config.appInstanceId) {
+        await adapty.setIntegrationIdentifier(
+          'firebase_app_instance_id',
+          config.appInstanceId,
+        );
+      }
+
+      this._isActivated = true;
+      await this.refreshProfile();
+      this.emit({ type: 'adapty_activated' });
+    } catch (error) {
+      this.emit({ type: 'activation_error', error: error as Error });
+      throw error;
+    }
   }
 
   /**
    * Fetch all flows for the given placements.
+   * Matches fetchAllPaywalls(for:locale:flowConfigurationOptions:) from native SDK.
    */
-  async fetchAllPaywalls(placements: string[]): Promise<void> {
+  async fetchAllPaywalls(
+    placements: string[],
+    locale?: string | null,
+  ): Promise<void> {
     const results = await Promise.allSettled(
-      placements.map((id) => this.fetchFlow(id)),
+      placements.map((id) => this.fetchFlow(id, locale ?? null)),
     );
 
-    let successCount = 0;
     results.forEach((result, index) => {
+      const placementId = placements[index];
+      if (!placementId) return;
+
       if (result.status === 'fulfilled') {
-        this.flows.set(placements[index], result.value);
-        successCount++;
+        this.flows.set(placementId, result.value);
       } else {
-        console.error(
-          `[GMPremium] Failed to fetch flow ${placements[index]}:`,
+        console.warn(
+          `[GMPremium] Failed to fetch flow ${placementId}:`,
           result.reason,
         );
       }
     });
 
-    this.emit({ type: 'flows_fetched', count: successCount });
+    this.emit({ type: 'paywalls_fetched', paywalls: new Map(this.flows) });
   }
 
   /**
    * Fetch a single flow by placement ID.
+   * Matches fetchPaywall(for:locale:) from native SDK.
    */
-  private async fetchFlow(placementId: string): Promise<PremiumManagerModel> {
+  async fetchPaywall(
+    placementId: string,
+    locale?: string | null,
+  ): Promise<AdaptyFlow> {
+    return adapty.getFlow(placementId);
+  }
+
+  /**
+   * Internal: Fetch flow and build PremiumManagerModel.
+   */
+  private async fetchFlow(
+    placementId: string,
+    locale: string | null,
+  ): Promise<PremiumManagerModel> {
     const flow = await adapty.getFlow(placementId);
     const products = await adapty.getPaywallProducts(flow);
 
-    // Get remote config from the flow if available
-    const remoteConfig = flow.remoteConfigs?.[0]?.data as Record<string, unknown> | undefined;
-
-    // Check if any paywall has view configuration
-    const hasViewConfiguration = flow.paywalls?.some(p => p.hasViewConfiguration) ?? false;
+    const rcConfigs: AdaptyRemoteConfig[] = flow.remoteConfigs ?? [];
+    const rcConfig = getRemoteConfig(rcConfigs, locale);
+    const isPaywallBuilderEnabled = flow.hasViewConfiguration ?? false;
 
     return {
       flow,
       products,
-      remoteConfig,
-      hasViewConfiguration,
+      rcConfigs,
+      rcConfig,
+      locale,
+      isPaywallBuilderEnabled,
     };
   }
 
   /**
-   * Get a cached flow by placement ID.
+   * Get a cached paywall by placement ID.
+   * Matches getPaywall(with:) from native SDK.
    */
   getPaywall(placement: string): PremiumManagerModel | undefined {
     return this.flows.get(placement);
   }
 
   /**
+   * Get all cached paywalls.
+   * Matches paywalls property from native SDK.
+   */
+  get paywalls(): Map<string, PremiumManagerModel> {
+    return new Map(this.flows);
+  }
+
+  /**
    * Check if user has premium access.
+   * Matches isPremium property from native SDK.
    */
   get isPremium(): boolean {
     if (!this.profile) return false;
@@ -108,6 +178,7 @@ class GMPremiumService {
 
   /**
    * Get all active access levels.
+   * Matches activeAccessLevels property from native SDK.
    */
   get activeAccessLevels(): string[] {
     if (!this.profile?.accessLevels) return [];
@@ -118,10 +189,46 @@ class GMPremiumService {
   }
 
   /**
-   * Check if user has a specific access level.
+   * Check subscription status and return all access levels.
+   * Matches checkSubscriptionStatus(profile:) from native SDK.
    */
-  hasAccessLevel(level: string): boolean {
-    return this.profile?.accessLevels?.[level]?.isActive ?? false;
+  checkSubscriptionStatus(profile?: AdaptyProfile): AccessLevelsDict {
+    const p = profile ?? this.profile;
+    return p?.accessLevels ?? {};
+  }
+
+  /**
+   * Check if user has a specific access level.
+   * Matches hasAccessLevel(_:in:) from native SDK.
+   */
+  hasAccessLevel(level: string, profile?: AdaptyProfile): boolean {
+    const p = profile ?? this.profile;
+    return p?.accessLevels?.[level]?.isActive ?? false;
+  }
+
+  /**
+   * Get all active access level identifiers from a profile.
+   * Matches getActiveAccessLevels(in:) from native SDK.
+   */
+  getActiveAccessLevels(profile?: AdaptyProfile): string[] {
+    const p = profile ?? this.profile;
+    if (!p?.accessLevels) return [];
+
+    return Object.entries(p.accessLevels)
+      .filter(([, level]) => level.isActive)
+      .map(([key]) => key);
+  }
+
+  /**
+   * Get detailed information about a specific access level.
+   * Matches getAccessLevel(_:in:) from native SDK.
+   */
+  getAccessLevel(
+    level: string,
+    profile?: AdaptyProfile,
+  ): AdaptyProfileAccessLevel | null {
+    const p = profile ?? this.profile;
+    return p?.accessLevels?.[level] ?? null;
   }
 
   /**
@@ -132,7 +239,18 @@ class GMPremiumService {
   }
 
   /**
-   * Refresh the user profile from Adapty.
+   * Fetch profile from Adapty.
+   * Matches fetchProfile() from native SDK.
+   */
+  async fetchProfile(): Promise<AdaptyProfile> {
+    this.profile = await adapty.getProfile();
+    this.emit({ type: 'profile_loaded', profile: this.profile });
+    return this.profile;
+  }
+
+  /**
+   * Refresh the user profile and emit events if premium state changed.
+   * Matches refreshPremiumState() from native SDK.
    */
   async refreshProfile(): Promise<AdaptyProfile> {
     const previousIsPremium = this.isPremium;
@@ -143,8 +261,8 @@ class GMPremiumService {
     if (previousIsPremium !== this.isPremium) {
       this.emit({
         type: 'premium_state_changed',
-        isPremium: this.isPremium,
-        previousValue: previousIsPremium,
+        oldValue: previousIsPremium,
+        newValue: this.isPremium,
       });
     }
 
@@ -153,6 +271,7 @@ class GMPremiumService {
 
   /**
    * Make a purchase.
+   * Matches purchase(with:source:) from native SDK.
    */
   async purchase(product: AdaptyPaywallProduct): Promise<void> {
     this.emit({ type: 'purchase_started', product });
@@ -161,12 +280,16 @@ class GMPremiumService {
       const result = await adapty.makePurchase(product);
 
       if (result.type === 'user_cancelled') {
-        this.emit({ type: 'purchase_cancelled' });
+        this.emit({ type: 'purchase_cancelled', product });
         return;
       }
 
       await this.refreshProfile();
-      this.emit({ type: 'purchase_completed', product });
+      this.emit({
+        type: 'purchase_completed',
+        product,
+        isPremium: this.isPremium,
+      });
     } catch (error) {
       this.emit({ type: 'purchase_failed', error: error as Error });
       throw error;
@@ -175,6 +298,7 @@ class GMPremiumService {
 
   /**
    * Restore purchases.
+   * Matches restorePurchase() from native SDK.
    */
   async restorePurchases(): Promise<void> {
     this.emit({ type: 'restore_started' });
@@ -182,7 +306,12 @@ class GMPremiumService {
     try {
       await adapty.restorePurchases();
       await this.refreshProfile();
-      this.emit({ type: 'restore_completed' });
+
+      if (this.isPremium) {
+        this.emit({ type: 'restore_completed' });
+      } else {
+        this.emit({ type: 'no_restore_available' });
+      }
     } catch (error) {
       this.emit({ type: 'restore_failed', error: error as Error });
       throw error;
@@ -191,9 +320,17 @@ class GMPremiumService {
 
   /**
    * Log flow appearance for analytics.
+   * Matches logPaywallOpen(for:) from native SDK.
    */
   async logFlowShown(flow: AdaptyFlow): Promise<void> {
     await adapty.logShowFlow(flow);
+  }
+
+  /**
+   * Alias for logFlowShown to match native SDK naming.
+   */
+  async logPaywallOpen(flow: AdaptyFlow): Promise<void> {
+    await this.logFlowShown(flow);
   }
 
   /**

@@ -4,7 +4,7 @@
  */
 export enum Placements {
   Onboarding = 'onboarding',
-  Launch = 'launch',
+  OnLaunch = 'onLaunch',
 }
 
 /**
