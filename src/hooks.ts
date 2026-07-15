@@ -27,7 +27,10 @@ export function usePremiumEngine(
 
     (async () => {
       try {
-        await premiumService.activate(config);
+        // Skip activation if already activated (e.g., after hot reload)
+        if (!premiumService.isActivated) {
+          await premiumService.activate(config);
+        }
         await premiumService.fetchAllPaywalls(ALL_PLACEMENTS, locale);
         queryClient.invalidateQueries({ queryKey: ['gm', 'premium'] });
       } catch (error) {
