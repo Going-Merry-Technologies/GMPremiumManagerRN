@@ -15,6 +15,8 @@ npx expo install react-native-adapty @tanstack/react-query
 npx expo prebuild
 ```
 
+> **Nota**: `react-native-adapty` v4+ já inclui a UI embutida. Não é necessário instalar `@adapty/react-native-ui` separadamente.
+
 ---
 
 ## 1. Configure
@@ -180,34 +182,66 @@ interface PremiumManagerModel {
 
 ---
 
-## 5. Showing AdaptyUI Paywall
+## 5. Presenting Paywall
 
-Check if Paywall Builder is enabled before rendering:
+Use `premiumService.presentPaywall()` to show the paywall modal. It automatically:
+- Creates and presents the flow view
+- Logs paywall appearance
+- Handles purchase and updates premium state
+- Handles restore and updates premium state
 
 ```typescript
-import { usePaywall, Placements } from '@goingmerry/gm-premium-manager-rn';
-import { AdaptyPaywallView } from '@adapty/react-native-ui';
+import { premiumService, Placements } from '@goingmerry/gm-premium-manager-rn';
 
-function PaywallScreen() {
-  const { data: model } = usePaywall(Placements.Launch);
-
-  if (!model) return <Loading />;
-
-  if (model.isPaywallBuilderEnabled) {
-    return (
-      <AdaptyPaywallView
-        paywall={model.flow}
-        onPurchaseCompleted={() => navigation.goBack()}
-        onRestoreCompleted={() => navigation.goBack()}
-        onRequestClose={() => navigation.goBack()}
-      />
-    );
+async function showPaywall() {
+  try {
+    await premiumService.presentPaywall(Placements.Launch, {
+      onClose: () => {
+        console.log('Paywall closed');
+      },
+      onPurchaseCompleted: (product) => {
+        console.log('Purchase completed:', product);
+      },
+      onRestoreCompleted: (profile) => {
+        console.log('Restore completed');
+      },
+    });
+  } catch (error) {
+    console.error('Failed to present paywall:', error);
   }
-
-  // Fallback to custom paywall
-  return <CustomPaywall products={model.products} />;
 }
 ```
+
+### presentPaywall Options
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `iosPresentationStyle` | `'full_screen' \| 'page_sheet'` | iOS modal presentation style (default: `'full_screen'`) |
+| `onClose` | `() => void` | Called when user taps close button |
+| `onPurchaseCompleted` | `(product) => void` | Called after successful purchase |
+| `onPurchaseFailed` | `(product, error) => void` | Called on purchase error |
+| `onRestoreCompleted` | `(profile) => void` | Called after successful restore |
+| `onRestoreFailed` | `(error) => void` | Called on restore error |
+
+### Using with Subscription Gate
+
+```typescript
+import { useSubscriptionGate, premiumService, Placements } from '@goingmerry/gm-premium-manager-rn';
+
+function PremiumFeature() {
+  const { isPremium, requirePremium } = useSubscriptionGate(async () => {
+    await premiumService.presentPaywall(Placements.Launch);
+  });
+
+  const handleAction = () => {
+    requirePremium(() => {
+      // Only runs if user is premium
+      performPremiumAction();
+    });
+  };
+
+  return <Button onPress={handleAction}>Premium Action</Button>;
+}
 
 ---
 
@@ -421,6 +455,7 @@ function PremiumFeature() {
 | `fetchAllPaywalls(placements, locale?)` | Fetch paywalls for placements |
 | `fetchPaywall(placementId, locale?)` | Fetch single paywall |
 | `getPaywall(placement)` | Get cached paywall |
+| `presentPaywall(placement, options?)` | Present paywall modal |
 | `isPremium` | Check premium status (getter) |
 | `isActivated` | Check if SDK is activated (getter) |
 | `activeAccessLevels` | Get active access level IDs (getter) |

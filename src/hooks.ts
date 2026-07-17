@@ -100,9 +100,9 @@ export function useAccessLevels(): AccessLevelsDict {
  * Query hook - Get a specific paywall.
  */
 export function usePaywall(placement: Placements) {
-  return useQuery<PremiumManagerModel | undefined>({
+  return useQuery<PremiumManagerModel | null>({
     queryKey: ['gm', 'premium', 'paywall', placement],
-    queryFn: () => premiumService.getPaywall(placement),
+    queryFn: () => premiumService.getPaywall(placement) ?? null,
     staleTime: Infinity,
   });
 }

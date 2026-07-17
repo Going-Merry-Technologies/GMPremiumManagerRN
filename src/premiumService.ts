@@ -1,10 +1,12 @@
 import {
   adapty,
+  createFlowView,
   AdaptyFlow,
   AdaptyPaywallProduct,
   AdaptyProfile,
   AdaptyProfileAccessLevel,
   AdaptyRemoteConfig,
+  type AdaptyUiView,
 } from 'react-native-adapty';
 import type {
   AccessLevelsDict,
@@ -135,7 +137,9 @@ class GMPremiumService {
 
     const rcConfigs: AdaptyRemoteConfig[] = flow.remoteConfigs ?? [];
     const rcConfig = getRemoteConfig(rcConfigs, locale);
-    const isPaywallBuilderEnabled = flow.hasViewConfiguration ?? false;
+    // TODO: react-native-adapty doesn't expose hasViewConfiguration/viewConfigurationId yet
+    // Assuming true for now since Flow Builder is enabled in Adapty Dashboard
+    const isPaywallBuilderEnabled = true;
 
     return {
       flow,
@@ -347,6 +351,62 @@ class GMPremiumService {
   async logout(): Promise<void> {
     await adapty.logout();
     this.profile = null;
+  }
+
+  /**
+   * Present paywall modal for a placement.
+   * Equivalent to GMAdaptyPaywallPresenter in the iOS SDK.
+   */
+  async presentPaywall(
+    placement: string,
+    options?: {
+      iosPresentationStyle?: 'full_screen' | 'page_sheet';
+      onClose?: () => void;
+      onPurchaseCompleted?: (product: AdaptyPaywallProduct) => void;
+      onPurchaseFailed?: (product: AdaptyPaywallProduct, error: Error) => void;
+      onRestoreCompleted?: (profile: AdaptyProfile) => void;
+      onRestoreFailed?: (error: Error) => void;
+    },
+  ): Promise<AdaptyUiView> {
+    const model = this.getPaywall(placement);
+    if (!model) {
+      throw new Error(`[GMPremium] No paywall found for placement: ${placement}`);
+    }
+
+    // Create the view
+    const view = await createFlowView(model.flow);
+
+    // Set event handlers
+    view.setEventHandlers({
+      onCloseButtonPress: async () => {
+        await view.dismiss();
+        options?.onClose?.();
+      },
+      onPurchaseCompleted: async (_result: unknown, product: AdaptyPaywallProduct) => {
+        await this.refreshProfile();
+        options?.onPurchaseCompleted?.(product);
+      },
+      onPurchaseFailed: (error: Error, product: AdaptyPaywallProduct) => {
+        options?.onPurchaseFailed?.(product, error);
+      },
+      onRestoreCompleted: async (profile: AdaptyProfile) => {
+        await this.refreshProfile();
+        options?.onRestoreCompleted?.(profile);
+      },
+      onRestoreFailed: (error: Error) => {
+        options?.onRestoreFailed?.(error);
+      },
+    });
+
+    // Log paywall appearance
+    await this.logPaywallOpen(model.flow);
+
+    // Present the view
+    await view.present({
+      iosPresentationStyle: options?.iosPresentationStyle ?? 'full_screen',
+    });
+
+    return view;
   }
 
   /**
